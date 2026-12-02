@@ -1,9 +1,20 @@
 """模块服务基类：共享查询、登记、动作和统计骨架；支持跨模块数据验证。"""
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from app.store import store
+
+# 通用动作接口附带的 values（如接机单 order_id、实选物种档案），
+# 供需要额外核对数据的服务动作读取；避免改动所有服务的 _run_action 签名。
+action_payload_var: ContextVar[dict[str, Any] | None] = ContextVar(
+    "action_payload", default=None
+)
+
+
+def current_action_payload() -> dict[str, Any]:
+    return dict(action_payload_var.get() or {})
 
 
 class BaseModuleService:
@@ -99,8 +110,38 @@ class BaseModuleService:
         return errors
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+        outcome = self.run_action_ex(entry_id, action)
+        return outcome["entry"], outcome["message"]
+
+    def run_action_ex(
+        self, entry_id: int, action: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """执行动作并返回结构化回执。
+
+        ``_run_action`` 可返回 ``(entry, message)`` 或
+        ``(entry, message, context)``，其中 context 可携带：
+        ``blockers``（拦截证据列表，供回执前端打开实际设备）与 ``data``。
+        ``payload`` 为动作请求里的附加 values（透传给 ``current_action_payload``）。
+        """
+        token = action_payload_var.set(payload or {})
+        try:
+            with store.edit(self.MODULE):
+                result = self._run_action(entry_id, action)
+        finally:
+            action_payload_var.reset(token)
+        if isinstance(result, tuple) and len(result) == 3:
+            entry, message, context = result
+        else:
+            entry, message = result
+            context = {}
+        context = context or {}
+        return {
+            "ok": entry is not None,
+            "message": message,
+            "entry": entry,
+            "blockers": context.get("blockers", []) or [],
+            "data": context.get("data", {}) or {},
+        }
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)

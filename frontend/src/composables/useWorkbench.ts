@@ -7,7 +7,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { BlockingReceiptItem, EntryRow } from '@/data/types'
 
 export const availableRoles = ['张凤龙', '李雪茹', '陈小东', '王国栋', '刘洋', '扎西']
 
@@ -111,6 +111,12 @@ export function useWorkbench(moduleKey: () => string) {
   const createWarnings = ref<Record<string, string>>({})
   const expandedRow = ref<EntryRow | null>(null)
   const currentRole = ref('')
+  // 动作被业务规则拦截时的结构化回执（如物种存档被同物种活跃设备/在途核验单拦住）。
+  const receipt = ref<{ message: string; blockers: BlockingReceiptItem[] } | null>(null)
+
+  function dismissReceipt() {
+    receipt.value = null
+  }
 
   const canCreate = computed(() => {
     if (!currentRole.value) return true
@@ -246,14 +252,26 @@ export function useWorkbench(moduleKey: () => string) {
     }
   }
 
-  async function runAction(action: string, row: EntryRow) {
+  async function runAction(action: string, row: EntryRow): Promise<boolean> {
     errorMessage.value = ''
     try {
       const result = await applyAction(meta.value.key, Number(row.id), action)
-      if (!result.ok) throw new Error(result.message)
+      if (!result.ok) {
+        errorMessage.value = result.message
+        if (result.blockers && result.blockers.length) {
+          receipt.value = { message: result.message, blockers: result.blockers }
+        } else {
+          receipt.value = null
+        }
+        return false
+      }
+      receipt.value = null
       await reload()
+      return true
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '操作失败'
+      receipt.value = null
+      return false
     }
   }
 
@@ -277,6 +295,8 @@ export function useWorkbench(moduleKey: () => string) {
     crossRefs,
     stats,
     statusSummary,
+    receipt,
+    dismissReceipt,
     getRowRefs,
     toggleRowRefs,
     getAvailableActions,

@@ -94,6 +94,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'tracking_device'"
+              class="link detail-link"
+              type="button"
+              :data-testid="`device-detail-${row.id}`"
+              @click="openDeviceDetail(row)"
+            >
+              部署详情/交接
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -130,6 +139,52 @@
       </form>
     </div>
 
+    <!-- 动作拦截回执：结构化列出实际拦住记录的同物种设备，可直接打开设备详情 -->
+    <div v-if="receipt" class="modal-backdrop receipt-backdrop" data-testid="blocking-receipt">
+      <div class="modal receipt-modal" role="dialog" aria-label="拦截回执">
+        <h3 class="receipt-title">⚠ 操作被拦截 · 阻塞回执</h3>
+        <p class="receipt-message" data-testid="receipt-message">{{ receipt.message }}</p>
+        <ul class="blocker-list">
+          <li
+            v-for="(blocker, index) in receipt.blockers"
+            :key="`${blocker.kind}-${blocker.device_id}-${index}`"
+            class="blocker-card"
+            :data-testid="`blocker-${blocker.device_id ?? index}`"
+          >
+            <div class="blocker-head">
+              <span class="blocker-kind">{{ blocker.kind_label || blocker.kind }}</span>
+              <strong class="blocker-code">{{ blocker.device_code || `设备#${blocker.device_id}` }}</strong>
+              <span v-if="blocker.device_status" class="status-badge"
+                    :class="`status-${String(blocker.device_status).replace(/\s/g,'-')}`">
+                {{ blocker.device_status }}
+              </span>
+            </div>
+            <p class="blocker-reason">{{ blocker.reason }}</p>
+            <div v-if="blocker.order_no || blocker.deployment_no || blocker.credential_no" class="blocker-meta">
+              <span v-if="blocker.order_no">接机单：{{ blocker.order_no }}</span>
+              <span v-if="blocker.group">组别：{{ blocker.group }}</span>
+              <span v-if="blocker.credential_no">现场凭据：{{ blocker.credential_no }}</span>
+              <span v-if="blocker.deployment_no">部署编号：{{ blocker.deployment_no }}</span>
+            </div>
+            <button
+              v-if="blocker.device_id"
+              class="btn primary blocker-open"
+              type="button"
+              :data-testid="`open-blocker-${blocker.device_id}`"
+              @click="openBlockerDevice(blocker)"
+            >
+              打开实际拦住它的设备（{{ blocker.device_code }}）
+            </button>
+          </li>
+        </ul>
+        <div class="page-actions receipt-actions">
+          <button class="btn" type="button" data-testid="dismiss-receipt" @click="dismissReceipt">关闭回执</button>
+          <button class="btn primary" type="button" @click="dismissReceipt()">我已核对，重新提交</button>
+        </div>
+        <p class="receipt-hint">提示：处置设备部署/接机核验后，回到本页再次执行同一动作即可重新核对。</p>
+      </div>
+    </div>
+
     <!-- 跨模块引用详情面板 -->
     <div v-if="expandedRow" class="ref-panel">
       <h4>{{ meta.entity }} {{ expandedRow.id }} 的跨模块关联</h4>
@@ -152,16 +207,30 @@
 </template>
 
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
+
 import { availableRoles, useWorkbench } from '@/composables/useWorkbench'
+import type { BlockingReceiptItem, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
+const router = useRouter()
 const {
   meta, rows, total, errorMessage, filters, filterFields, showCreate, creating,
   createValues, createWarnings, expandedRow, currentRole, canCreate, crossRefs,
-  stats, statusSummary, getRowRefs, toggleRowRefs, getAvailableActions,
+  stats, statusSummary, receipt, dismissReceipt, getRowRefs, toggleRowRefs, getAvailableActions,
   isWarnAction, isActionDisabled, onFieldChange, resetFilters, exportRows,
-  openCreate, submitCreate, runAction,
+  openCreate, submitCreate, runAction, reload,
 } = useWorkbench(() => props.moduleKey)
+
+function openDeviceDetail(row: EntryRow) {
+  void router.push(`/tracking_device/${Number(row.id)}`)
+}
+
+function openBlockerDevice(blocker: BlockingReceiptItem) {
+  const path = blocker.open_path || (blocker.device_id ? `/tracking_device/${blocker.device_id}` : '')
+  dismissReceipt()
+  if (path) void router.push(path)
+}
 </script>
 
 <style scoped>
@@ -249,4 +318,26 @@ const {
 .field-warn { color: #b45309; font-weight: normal; }
 .legend-item { margin-right: 12px; color: #94a3b8; font-size: 12px; }
 .legend-active { color: #1f2937; font-weight: 500; }
+.detail-link { font-weight: 600; color: #175849; }
+.receipt-backdrop { z-index: 40; }
+.receipt-modal { width: min(720px, 100%); border-top: 4px solid #b42318; }
+.receipt-title { margin: 0 0 8px; color: #991b1b; font-size: 18px; }
+.receipt-message {
+  background: #fef2f2; border: 1px solid #fecaca; color: #7f1d1d;
+  border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.7; margin: 0 0 14px;
+}
+.blocker-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.blocker-card {
+  border: 1px solid #f0c9c4; background: #fffafa; border-radius: 10px; padding: 12px 14px;
+}
+.blocker-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.blocker-kind {
+  background: #fee2e2; color: #991b1b; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600;
+}
+.blocker-code { font-size: 15px; color: #192e27; }
+.blocker-reason { margin: 4px 0 8px; font-size: 13px; line-height: 1.7; color: #374151; }
+.blocker-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: #50665e; margin-bottom: 10px; }
+.blocker-open { min-height: 36px; padding: 6px 14px; font-size: 13px; }
+.receipt-actions { margin-top: 16px; justify-content: flex-end; }
+.receipt-hint { margin: 10px 0 0; font-size: 12px; color: #64748b; }
 </style>

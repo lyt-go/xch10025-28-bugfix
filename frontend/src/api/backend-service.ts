@@ -1,6 +1,13 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  DeviceDetailBundle,
+  EntryRow,
+  PageResult,
+  OverviewResult,
+  WorkflowActionResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -67,4 +74,67 @@ export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
+}
+
+// ── 追踪设备：部署交接 / 接机核验 / 部署履历 ──────────────────────────────
+
+async function postWorkflow<T = WorkflowActionResult>(path: string, body: Record<string, unknown> = {}): Promise<T> {
+  const response = await request(path, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    throw new Error(`接口返回 ${response.status}，操作未完成`)
+  }
+  return (await response.json()) as T
+}
+
+export async function getDeviceDetail(deviceId: number): Promise<DeviceDetailBundle> {
+  const response = await request(`/api/tracking_device/${deviceId}/detail`)
+  if (!response.ok) throw new Error('设备详情读取失败')
+  return (await response.json()) as DeviceDetailBundle
+}
+
+export function createPickupOrder(
+  deviceId: number,
+  values: Record<string, unknown>,
+): Promise<WorkflowActionResult> {
+  return postWorkflow(`/api/tracking_device/${deviceId}/pickups`, values)
+}
+
+export function verifyPickupOrder(
+  deviceId: number,
+  orderId: number,
+  values: Record<string, string>,
+): Promise<WorkflowActionResult> {
+  return postWorkflow(`/api/tracking_device/${deviceId}/pickups/${orderId}/verify`, values)
+}
+
+export function cancelPickupOrder(
+  deviceId: number,
+  orderId: number,
+  values: Record<string, string> = {},
+): Promise<WorkflowActionResult> {
+  return postWorkflow(`/api/tracking_device/${deviceId}/pickups/${orderId}/cancel`, values)
+}
+
+export function confirmDeployment(
+  deviceId: number,
+  payload: Record<string, unknown>,
+): Promise<WorkflowActionResult> {
+  return postWorkflow(`/api/tracking_device/${deviceId}/deployments/confirm`, payload)
+}
+
+export function handoverDevice(
+  deviceId: number,
+  payload: Record<string, unknown>,
+): Promise<WorkflowActionResult> {
+  return postWorkflow(`/api/tracking_device/${deviceId}/handover`, payload)
+}
+
+export function recordDeployment(
+  deviceId: number,
+  payload: Record<string, unknown>,
+): Promise<WorkflowActionResult> {
+  return postWorkflow(`/api/tracking_device/${deviceId}/deployments`, payload)
 }
